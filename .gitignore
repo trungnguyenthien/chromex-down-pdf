@@ -1,0 +1,32 @@
+# Ignore OS files
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Ignore editor files
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# Ignore log files
+*.log
+npm-debug.log*
+
+# Ignore temporary files
+*.tmp
+*.temp
+
+# Ignore package files (if you add them later)
+node_modules/
+package-lock.json
+yarn.lock
+
+# Ignore build/dist folders (if you add build process)
+dist/
+build/
+
+# Keep icon instructions but ignore some formats
+# icons/*.ai
+# icons/*.psd
