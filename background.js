@@ -1,6 +1,6 @@
 // background.js - Service Worker chứa logic chính của extension
 
-// Cấu hình thiết bị mobile (iPhone X)
+// Cấu hình thiết bị mobile (iPhone X - 375px width)
 const MOBILE_CONFIG = {
   width: 375,
   height: 812,
@@ -9,26 +9,11 @@ const MOBILE_CONFIG = {
   userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 15_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/15.0 Mobile/15E148 Safari/604.1'
 };
 
-// Cấu hình PDF (chiều cao tự động theo nội dung)
-const PDF_CONFIG = {
-  landscape: false,
-  displayHeaderFooter: false,
-  printBackground: true,
-  scale: 1,
-  paperWidth: 8.27, // A4 width in inches
-  // Không đặt paperHeight để tự động theo chiều cao nội dung
-  marginTop: 0,
-  marginBottom: 0,
-  marginLeft: 0,
-  marginRight: 0,
-  preferCSSPageSize: true // Cho phép CSS điều chỉnh kích thước trang
-};
-
 // Lắng nghe message từ popup
 chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
   if (request.action === 'saveMobilePDF') {
     // Xử lý bất đồng bộ
-    handleSaveMobilePDF(request.tabId, request.tabTitle)
+    handleSaveMobilePDF(request.tabId, request.tabTitle, request.imagePathFilter)
       .then(() => {
         sendResponse({ success: true });
       })
@@ -46,54 +31,85 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
  * Hàm chính xử lý quá trình lưu PDF
  * @param {number} tabId - ID của tab hiện tại
  * @param {string} tabTitle - Tiêu đề của trang web
+ * @param {string} imagePathFilter - Keyword để filter images (optional)
  */
-async function handleSaveMobilePDF(tabId, tabTitle) {
+async function handleSaveMobilePDF(tabId, tabTitle, imagePathFilter = '') {
   const debuggeeId = { tabId: tabId };
   
   try {
     console.log('Bắt đầu quá trình lưu PDF cho tab:', tabId);
     
-    // Bước 1: Kết nối debugger
+    // Bước 1: Kiểm tra xem có image filter không
+    const hasImageFilter = imagePathFilter && imagePathFilter.length > 0;
+    
+    // Bước 2: Kiểm tra xem có selection không (chỉ khi không có image filter)
+    const hasSelection = hasImageFilter ? false : await checkSelection(tabId);
+    
+    console.log('✓ Image filter:', hasImageFilter ? imagePathFilter : 'none');
+    console.log('✓ Selection detected:', hasSelection);
+    
+    // Bước 3: Kết nối debugger
     await attachDebugger(debuggeeId);
     console.log('✓ Đã kết nối debugger');
     
-    // Bước 2: Bật các domain cần thiết (Emulation không cần enable)
+    // Bước 4: Bật các domain cần thiết
     await sendDebuggerCommand(debuggeeId, 'Page.enable');
     await sendDebuggerCommand(debuggeeId, 'Network.enable');
     console.log('✓ Đã bật các domain');
     
-    // Bước 3: Thiết lập mobile emulation
-    await setupMobileEmulation(debuggeeId);
-    console.log('✓ Đã thiết lập mobile view');
+    // Nếu có image filter, tạo PDF từ filtered images
+    if (hasImageFilter) {
+      console.log('✓ Bỏ qua mobile emulation (có image filter)');
+      
+      // Chuẩn bị filtered images content
+      await prepareFilteredImagesContent(tabId, imagePathFilter);
+      console.log('✓ Đã chuẩn bị filtered images content');
+      
+      await delay(1000);
+    }
+    // Nếu KHÔNG có selection và không có image filter, thực hiện mobile emulation và toàn bộ flow
+    else if (!hasSelection) {
+      // Bước 4: Thiết lập mobile emulation
+      await setupMobileEmulation(debuggeeId);
+      console.log('✓ Đã thiết lập mobile view');
+      
+      // Bước 5: Đợi trang tải lại với user-agent mới
+      await delay(2000);
+      
+      // Bước 6: Cuộn trang để kích hoạt lazy loading
+      await autoScroll(tabId);
+      console.log('✓ Đã cuộn trang');
+      
+      // Bước 7: Đợi tất cả images load xong
+      await waitForImages(tabId);
+      console.log('✓ Đã tải images');
+      
+      // Bước 8: Đợi layout ổn định
+      await delay(2000);
+      
+      // Bước 9: Ẩn các phần tử gây phiền nhiễu
+      await hideAnnoyingElements(tabId);
+      console.log('✓ Đã ẩn phần tử phiền nhiễu');
+      
+      // Bước 10: Delay thêm để DOM ổn định
+      await delay(1000);
+    } else {
+      // Có selection - bỏ qua mobile view, chỉ chuẩn bị selection content
+      console.log('✓ Bỏ qua mobile emulation (có selection)');
+      
+      // Chuẩn bị selection content
+      await prepareSelectionContent(tabId);
+      console.log('✓ Đã chuẩn bị selection content');
+      
+      await delay(1000);
+    }
     
-    // Bước 4: Đợi trang tải lại với user-agent mới
-    await delay(2000);
-    
-    // Bước 5: Cuộn trang để kích hoạt lazy loading (tự động đợi đến khi ổn định)
-    await autoScroll(debuggeeId, tabId);
-    console.log('✓ Đã cuộn trang');
-    
-    // Bước 6: Đợi tất cả images load xong
-    await waitForImages(tabId);
-    console.log('✓ Đã tải images');
-    
-    // Bước 7: Đợi layout ổn định (1 giây là đủ vì đã scroll xong)
-    await delay(1000);
-    
-    // Bước 8: Ẩn các phần tử gây phiền nhiễu (tùy chọn)
-    await hideAnnoyingElements(debuggeeId, tabId);
-    console.log('✓ Đã ẩn phần tử phiền nhiễu');
-    
-    // Bước 9: Inject CSS để ngăn phân trang
-    await injectNoPrintBreakCSS(tabId);
-    console.log('✓ Đã inject CSS ngăn phân trang');
-    
-    // Bước 10: Tạo PDF (1 trang dài liên tục)
-    const pdfData = await generatePDF(debuggeeId, tabId);
+    // Bước 11: Tạo PDF (filtered images, selection hoặc toàn trang)
+    const pdfData = await generatePDFWithChrome(debuggeeId, tabId, hasSelection || hasImageFilter);
     console.log('✓ Đã tạo PDF');
     
-    // Bước 11: Tải file PDF về
-    await downloadPDF(pdfData, tabTitle);
+    // Bước 12: Tải file PDF về
+    await downloadPDF(pdfData, tabTitle, hasSelection, hasImageFilter);
     console.log('✓ Đã tải PDF');
     
   } catch (error) {
@@ -131,10 +147,9 @@ function attachDebugger(debuggeeId) {
  * @param {Object} debuggeeId - Target debuggee
  */
 function detachDebugger(debuggeeId) {
-  return new Promise((resolve, reject) => {
+  return new Promise((resolve) => {
     chrome.debugger.detach(debuggeeId, () => {
       if (chrome.runtime.lastError) {
-        // Bỏ qua lỗi nếu debugger đã bị detach
         console.warn('Detach warning:', chrome.runtime.lastError.message);
       }
       resolve();
@@ -185,79 +200,61 @@ async function setupMobileEmulation(debuggeeId) {
 }
 
 /**
- * Tự động cuộn trang từ đầu đến cuối để kích hoạt lazy loading
- * Logic: Mỗi 100ms scroll 500px, nếu trong 4s chiều cao không đổi thì dừng
- * @param {Object} debuggeeId - Target debuggee
+ * Tự động cuộn trang - Mỗi 100ms scroll 500px, dừng khi 4s không tăng chiều cao
  * @param {number} tabId - ID của tab
  */
-async function autoScroll(debuggeeId, tabId) {
-  // Inject script để cuộn trang với logic thông minh
-  const scrollScript = `
-    (function() {
-      return new Promise((resolve) => {
-        let lastScrollHeight = document.body.scrollHeight;
-        let lastChangeTime = Date.now();
-        const scrollDistance = 500; // Cuộn 500px mỗi lần
-        const scrollInterval = 100; // Cuộn mỗi 100ms
-        const noChangeTimeout = 4000; // Nếu 4s không đổi chiều cao thì dừng
-        
-        const timer = setInterval(() => {
-          // Scroll thêm 500px
-          window.scrollBy(0, scrollDistance);
-          
-          // Kiểm tra chiều cao hiện tại
-          const currentScrollHeight = document.body.scrollHeight;
-          
-          // Nếu chiều cao thay đổi, cập nhật thời gian
-          if (currentScrollHeight > lastScrollHeight) {
-            lastScrollHeight = currentScrollHeight;
-            lastChangeTime = Date.now();
-          }
-          
-          // Kiểm tra xem đã 4s không đổi chiều cao chưa
-          const timeSinceLastChange = Date.now() - lastChangeTime;
-          if (timeSinceLastChange >= noChangeTimeout) {
-            clearInterval(timer);
-            // Cuộn về đầu trang
-            window.scrollTo(0, 0);
-            console.log('Auto-scroll hoàn tất: Chiều cao không đổi trong 4s');
-            resolve();
-          }
-          
-          // Kiểm tra xem đã scroll đến cuối chưa (backup check)
-          const scrolledToBottom = (window.innerHeight + window.scrollY) >= document.body.scrollHeight;
-          if (scrolledToBottom && timeSinceLastChange >= 1000) {
-            clearInterval(timer);
-            // Cuộn về đầu trang
-            window.scrollTo(0, 0);
-            console.log('Auto-scroll hoàn tất: Đã đến cuối trang');
-            resolve();
-          }
-        }, scrollInterval);
-        
-        // Timeout tối đa 60 giây để tránh infinite loop
-        setTimeout(() => {
-          clearInterval(timer);
-          window.scrollTo(0, 0);
-          console.log('Auto-scroll timeout sau 60s');
-          resolve();
-        }, 60000);
-      });
-    })();
-  `;
-
+async function autoScroll(tabId) {
   try {
-    // Thực thi script cuộn
     await chrome.scripting.executeScript({
       target: { tabId: tabId },
-      func: new Function('return ' + scrollScript)
+      world: 'MAIN',
+      func: () => {
+        return new Promise((resolve) => {
+          let lastScrollHeight = document.body.scrollHeight;
+          let lastChangeTime = Date.now();
+          const scrollDistance = 500;
+          const scrollInterval = 100;
+          const noChangeTimeout = 4000;
+          
+          const timer = setInterval(() => {
+            window.scrollBy(0, scrollDistance);
+            const currentScrollHeight = document.body.scrollHeight;
+            
+            if (currentScrollHeight > lastScrollHeight) {
+              lastScrollHeight = currentScrollHeight;
+              lastChangeTime = Date.now();
+            }
+            
+            const timeSinceLastChange = Date.now() - lastChangeTime;
+            if (timeSinceLastChange >= noChangeTimeout) {
+              clearInterval(timer);
+              window.scrollTo(0, 0);
+              console.log('Auto-scroll hoàn tất: Chiều cao không đổi trong 4s');
+              resolve();
+            }
+            
+            const scrolledToBottom = (window.innerHeight + window.scrollY) >= document.body.scrollHeight;
+            if (scrolledToBottom && timeSinceLastChange >= 1000) {
+              clearInterval(timer);
+              window.scrollTo(0, 0);
+              console.log('Auto-scroll hoàn tất: Đã đến cuối trang');
+              resolve();
+            }
+          }, scrollInterval);
+          
+          setTimeout(() => {
+            clearInterval(timer);
+            window.scrollTo(0, 0);
+            console.log('Auto-scroll timeout sau 60s');
+            resolve();
+          }, 60000);
+        });
+      }
     });
     
-    // Không cần delay riêng vì script đã tự động đợi
     console.log('Script auto-scroll đã hoàn thành');
   } catch (error) {
     console.warn('Không thể cuộn trang:', error);
-    // Tiếp tục ngay cả khi cuộn thất bại
   }
 }
 
@@ -266,304 +263,574 @@ async function autoScroll(debuggeeId, tabId) {
  * @param {number} tabId - ID của tab
  */
 async function waitForImages(tabId) {
-  const waitScript = `
-    (function() {
-      return new Promise((resolve) => {
-        // Lấy tất cả các thẻ img
-        const images = Array.from(document.querySelectorAll('img'));
-        
-        if (images.length === 0) {
-          resolve();
-          return;
-        }
-        
-        let loadedCount = 0;
-        const totalImages = images.length;
-        
-        // Hàm kiểm tra khi image load xong
-        const checkComplete = () => {
-          loadedCount++;
-          if (loadedCount >= totalImages) {
+  try {
+    await chrome.scripting.executeScript({
+      target: { tabId: tabId },
+      world: 'MAIN',
+      func: () => {
+        return new Promise((resolve) => {
+          const images = Array.from(document.querySelectorAll('img'));
+          if (images.length === 0) {
             resolve();
+            return;
           }
-        };
-        
-        // Đợi từng image
-        images.forEach(img => {
-          if (img.complete && img.naturalHeight !== 0) {
-            // Image đã load rồi
-            checkComplete();
-          } else {
-            // Đợi image load
-            img.onload = checkComplete;
-            img.onerror = checkComplete; // Kể cả khi lỗi cũng tiếp tục
-            
-            // Force reload nếu chưa có src
-            if (!img.src && img.dataset.src) {
-              img.src = img.dataset.src;
+          
+          let loadedCount = 0;
+          const totalImages = images.length;
+          const checkComplete = () => {
+            loadedCount++;
+            if (loadedCount >= totalImages) resolve();
+          };
+          
+          images.forEach(img => {
+            if (img.complete && img.naturalHeight !== 0) {
+              checkComplete();
+            } else {
+              img.onload = checkComplete;
+              img.onerror = checkComplete;
+              if (!img.src && img.dataset.src) img.src = img.dataset.src;
+              if (!img.src && img.dataset.lazySrc) img.src = img.dataset.lazySrc;
             }
-            if (!img.src && img.dataset.lazySrc) {
-              img.src = img.dataset.lazySrc;
+          });
+          
+          setTimeout(() => resolve(), 10000);
+        });
+      }
+    });
+  } catch (error) {
+    console.warn('Không thể đợi images:', error);
+  }
+}
+
+/**
+ * Chuẩn bị filtered images content (thay thế body bằng filtered images)
+ * @param {number} tabId - ID của tab
+ * @param {string} filterKeyword - Keyword để filter images
+ */
+async function prepareFilteredImagesContent(tabId, filterKeyword) {
+  try {
+    await chrome.scripting.executeScript({
+      target: { tabId: tabId },
+      world: 'MAIN',
+      func: async (keyword) => {
+        // Tìm tất cả images có src chứa keyword
+        const allImages = Array.from(document.querySelectorAll('img'));
+        const filteredImageSrcs = [];
+        
+        allImages.forEach(img => {
+          const src = img.src || img.getAttribute('src') || img.dataset.src || img.dataset.lazySrc || '';
+          if (src && src.toLowerCase().includes(keyword.toLowerCase())) {
+            // Chuyển về absolute URL
+            try {
+              const absoluteUrl = new URL(src, window.location.href).href;
+              if (!filteredImageSrcs.includes(absoluteUrl)) {
+                filteredImageSrcs.push(absoluteUrl);
+              }
+            } catch (e) {
+              console.warn('Invalid image URL:', src);
             }
           }
         });
         
-        // Timeout sau 10 giây để không chờ mãi
-        setTimeout(() => {
-          resolve();
-        }, 10000);
-      });
-    })();
-  `;
+        if (filteredImageSrcs.length === 0) {
+          console.warn('Không tìm thấy images nào có src chứa:', keyword);
+          alert(`Không tìm thấy images nào có src chứa: "${keyword}"`);
+          return;
+        }
+        
+        console.log(`✓ Tìm thấy ${filteredImageSrcs.length} images với keyword:`, keyword);
+        console.log('Đang tải images về...');
+        
+        // Download từng image về dưới dạng data URL
+        const downloadedImages = [];
+        
+        for (let i = 0; i < filteredImageSrcs.length; i++) {
+          const src = filteredImageSrcs[i];
+          console.log(`Đang tải image ${i + 1}/${filteredImageSrcs.length}:`, src);
+          
+          try {
+            // Fetch image
+            const response = await fetch(src);
+            if (!response.ok) {
+              console.warn(`Failed to fetch image: ${src} (${response.status})`);
+              continue;
+            }
+            
+            // Convert to blob
+            const blob = await response.blob();
+            
+            // Convert blob to data URL
+            const dataUrl = await new Promise((resolve) => {
+              const reader = new FileReader();
+              reader.onloadend = () => resolve(reader.result);
+              reader.readAsDataURL(blob);
+            });
+            
+            downloadedImages.push({
+              dataUrl: dataUrl,
+              originalSrc: src
+            });
+            
+            console.log(`✓ Đã tải image ${i + 1}/${filteredImageSrcs.length}`);
+          } catch (error) {
+            console.warn(`Error downloading image ${src}:`, error);
+          }
+        }
+        
+        if (downloadedImages.length === 0) {
+          console.warn('Không download được image nào');
+          alert('Không download được image nào. Vui lòng kiểm tra CORS hoặc permissions.');
+          return;
+        }
+        
+        console.log(`✓ Đã download thành công ${downloadedImages.length}/${filteredImageSrcs.length} images`);
+        
+        // Tính chiều rộng hiện tại của viewport
+        const viewportWidth = window.innerWidth;
+        
+        // Tạo wrapper chứa filtered images
+        const wrapper = document.createElement('div');
+        wrapper.style.cssText = `
+          width: ${viewportWidth}px;
+          margin: 0;
+          padding: 20px;
+          background: white;
+          box-sizing: border-box;
+          display: flex;
+          flex-direction: column;
+          gap: 20px;
+        `;
+        
+        // Tạo img elements từ downloaded data URLs
+        downloadedImages.forEach((imgData, index) => {
+          const img = document.createElement('img');
+          img.src = imgData.dataUrl;
+          img.style.cssText = `
+            max-width: 100%;
+            height: auto;
+            display: block;
+          `;
+          img.alt = `Image ${index + 1}`;
+          
+          // Thêm caption với original URL
+          const caption = document.createElement('p');
+          caption.textContent = imgData.originalSrc;
+          caption.style.cssText = `
+            font-size: 10px;
+            color: #666;
+            margin: -15px 0 0 0;
+            word-break: break-all;
+          `;
+          
+          wrapper.appendChild(img);
+          wrapper.appendChild(caption);
+        });
+        
+        // LƯU LẠI toàn bộ body HTML gốc
+        window.__pdfOriginalBodyHTML__ = document.body.innerHTML;
+        window.__pdfOriginalBodyStyle__ = document.body.style.cssText;
+        
+        // THAY THẾ hoàn toàn body content bằng wrapper
+        document.body.innerHTML = '';
+        document.body.style.cssText = 'margin: 0; padding: 0; background: white;';
+        document.body.appendChild(wrapper);
+        
+        // Lưu flag và viewport width
+        window.__pdfSelectionMode__ = true;
+        window.__pdfViewportWidth__ = viewportWidth;
+        
+        console.log('✓ Filtered images content prepared, count:', downloadedImages.length, 'width:', viewportWidth);
+      },
+      args: [filterKeyword]
+    });
+    
+    // Đợi thêm thời gian để images được render
+    await delay(2000);
+  } catch (error) {
+    console.warn('Không thể chuẩn bị filtered images content:', error);
+    throw error;
+  }
+}
 
+/**
+ * Chuẩn bị selection content (thay thế body bằng selection)
+ * @param {number} tabId - ID của tab
+ */
+async function prepareSelectionContent(tabId) {
   try {
     await chrome.scripting.executeScript({
       target: { tabId: tabId },
-      func: new Function('return ' + waitScript)
+      world: 'MAIN',
+      func: () => {
+        const selection = window.getSelection();
+        if (!selection || selection.rangeCount === 0) return;
+        
+        // Lấy range của selection
+        const range = selection.getRangeAt(0);
+        const fragment = range.cloneContents();
+        
+        // Tính chiều rộng hiện tại của viewport
+        const viewportWidth = window.innerWidth;
+        
+        // Tạo wrapper chứa selection
+        const wrapper = document.createElement('div');
+        wrapper.style.cssText = `
+          width: ${viewportWidth}px;
+          margin: 0;
+          padding: 20px;
+          background: white;
+          font-family: inherit;
+          font-size: inherit;
+          line-height: inherit;
+          box-sizing: border-box;
+        `;
+        wrapper.appendChild(fragment);
+        
+        // LƯU LẠI toàn bộ body HTML gốc
+        window.__pdfOriginalBodyHTML__ = document.body.innerHTML;
+        window.__pdfOriginalBodyStyle__ = document.body.style.cssText;
+        
+        // THAY THẾ hoàn toàn body content bằng wrapper
+        document.body.innerHTML = '';
+        document.body.style.cssText = 'margin: 0; padding: 0; background: white;';
+        document.body.appendChild(wrapper);
+        
+        // Lưu flag và viewport width
+        window.__pdfSelectionMode__ = true;
+        window.__pdfViewportWidth__ = viewportWidth;
+        
+        console.log('✓ Selection content prepared, wrapper height:', wrapper.offsetHeight, 'width:', viewportWidth);
+      }
     });
   } catch (error) {
-    console.warn('Không thể đợi images:', error);
-    // Tiếp tục ngay cả khi có lỗi
+    console.warn('Không thể chuẩn bị selection content:', error);
+  }
+}
+
+/**
+ * Kiểm tra xem có text selection không
+ * @param {number} tabId - ID của tab
+ * @returns {Promise<boolean>} True nếu có selection
+ */
+async function checkSelection(tabId) {
+  try {
+    const results = await chrome.scripting.executeScript({
+      target: { tabId: tabId },
+      world: 'MAIN',
+      func: () => {
+        const selection = window.getSelection();
+        if (!selection || selection.rangeCount === 0) {
+          return false;
+        }
+        
+        // Kiểm tra có text selection
+        const hasText = selection.toString().trim().length > 0;
+        if (hasText) {
+          return true;
+        }
+        
+        // Kiểm tra có selection elements (như images, divs, etc.)
+        try {
+          const range = selection.getRangeAt(0);
+          const fragment = range.cloneContents();
+          
+          // Kiểm tra fragment có chứa elements không
+          const hasElements = fragment.children && fragment.children.length > 0;
+          const hasChildNodes = fragment.childNodes && fragment.childNodes.length > 0;
+          
+          if (hasElements || hasChildNodes) {
+            console.log('✓ Selection detected: elements/nodes');
+            return true;
+          }
+        } catch (e) {
+          console.log('Error checking selection range:', e);
+        }
+        
+        return false;
+      }
+    });
+    
+    return results && results[0] && results[0].result;
+  } catch (error) {
+    console.warn('Không thể kiểm tra selection:', error);
+    return false;
   }
 }
 
 /**
  * Ẩn các phần tử gây phiền nhiễu khi in
- * @param {Object} debuggeeId - Target debuggee
  * @param {number} tabId - ID của tab
  */
-async function hideAnnoyingElements(debuggeeId, tabId) {
-  const hideScript = `
-    (function() {
-      // Ẩn các phần tử fixed/sticky có thể gây lỗi
-      const selectors = [
-        'header[style*="fixed"]',
-        'div[style*="fixed"]',
-        'nav[style*="fixed"]',
-        '.fixed-header',
-        '.sticky-header',
-        '.floating-button',
-        '.chat-widget',
-        '.cookie-banner',
-        '[class*="sticky"]',
-        '[class*="fixed"]'
-      ];
-      
-      selectors.forEach(selector => {
-        try {
-          const elements = document.querySelectorAll(selector);
-          elements.forEach(el => {
-            // Kiểm tra nếu thực sự là position fixed/sticky
-            const style = window.getComputedStyle(el);
-            if (style.position === 'fixed' || style.position === 'sticky') {
-              el.style.display = 'none';
-            }
-          });
-        } catch (e) {
-          // Bỏ qua lỗi selector không hợp lệ
-        }
-      });
-    })();
-  `;
-
+async function hideAnnoyingElements(tabId) {
   try {
     await chrome.scripting.executeScript({
       target: { tabId: tabId },
-      func: new Function(hideScript)
+      world: 'MAIN',
+      func: () => {
+        const selectors = [
+          'header[style*="fixed"]', 'div[style*="fixed"]', 'nav[style*="fixed"]',
+          '.fixed-header', '.sticky-header', '.floating-button',
+          '.chat-widget', '.cookie-banner', '[class*="sticky"]', '[class*="fixed"]'
+        ];
+        
+        selectors.forEach(selector => {
+          try {
+            const elements = document.querySelectorAll(selector);
+            elements.forEach(el => {
+              const style = window.getComputedStyle(el);
+              if (style.position === 'fixed' || style.position === 'sticky') {
+                el.style.display = 'none';
+              }
+            });
+          } catch (e) {}
+        });
+      }
     });
   } catch (error) {
     console.warn('Không thể ẩn phần tử:', error);
-    // Tiếp tục ngay cả khi ẩn thất bại
   }
 }
 
 /**
- * Inject CSS để ngăn phân trang khi in PDF
- * @param {number} tabId - ID của tab
- */
-async function injectNoPrintBreakCSS(tabId) {
-  const cssScript = `
-    (function() {
-      // Tạo style tag với CSS ngăn page break - FORCE 1 TRANG DUY NHẤT
-      const style = document.createElement('style');
-      style.id = 'no-print-break-css';
-      style.textContent = \`
-        @media print {
-          /* FORCE không phân trang cho MỌI phần tử */
-          *,
-          *::before,
-          *::after {
-            page-break-before: avoid !important;
-            page-break-after: avoid !important;
-            page-break-inside: avoid !important;
-            break-before: avoid-page !important;
-            break-after: avoid-page !important;
-            break-inside: avoid !important;
-            orphans: 10000 !important;
-            widows: 10000 !important;
-          }
-          
-          /* HTML và Body phải được set đúng */
-          html {
-            height: auto !important;
-            overflow: visible !important;
-            page-break-before: avoid !important;
-            page-break-after: avoid !important;
-            page-break-inside: avoid !important;
-          }
-          
-          body {
-            height: auto !important;
-            overflow: visible !important;
-            page-break-before: avoid !important;
-            page-break-after: avoid !important;
-            page-break-inside: avoid !important;
-            display: block !important;
-            position: relative !important;
-          }
-          
-          /* Ngăn page break cho các container chính */
-          main, article, section, div, header, footer, nav, aside {
-            page-break-inside: avoid !important;
-            break-inside: avoid !important;
-          }
-          
-          /* Loại bỏ mọi @page rules của trang */
-          @page {
-            size: auto;
-            margin: 0mm;
-            padding: 0mm;
-          }
-          
-          /* QUAN TRỌNG: Force tất cả content vào 1 block */
-          body > * {
-            page-break-before: avoid !important;
-            page-break-after: avoid !important;
-          }
-        }
-      \`;
-      
-      // Thêm vào head với priority cao nhất
-      if (document.head) {
-        document.head.insertBefore(style, document.head.firstChild);
-      } else {
-        document.documentElement.appendChild(style);
-      }
-      console.log('✓ CSS Force 1 trang đã được inject với priority cao nhất');
-    })();
-  `;
-
-  try {
-    await chrome.scripting.executeScript({
-      target: { tabId: tabId },
-      func: new Function(cssScript)
-    });
-  } catch (error) {
-    console.warn('Không thể inject CSS:', error);
-    // Tiếp tục ngay cả khi inject thất bại
-  }
-}
-
-
-/**
- * Tạo file PDF từ trang hiện tại (1 trang dài liên tục)
+ * Tạo PDF bằng Chrome's printToPDF API với custom paper size (1 trang dài liên tục)
  * @param {Object} debuggeeId - Target debuggee
  * @param {number} tabId - ID của tab
+ * @param {boolean} hasSelection - True nếu có text selection
  * @returns {Promise<string>} Base64 PDF data
  */
-async function generatePDF(debuggeeId, tabId) {
+async function generatePDFWithChrome(debuggeeId, tabId, hasSelection = false) {
   try {
-    // Lấy chiều cao thực tế của trang web
-    const pageHeight = await getPageHeight(tabId);
-    console.log(`Chiều cao trang: ${pageHeight}px`);
-    
-    // Chiều rộng: 375px mobile = ~3.9 inches (96 DPI)
-    const paperWidthInches = MOBILE_CONFIG.width / 96;
-    
-    // Chiều cao: Dùng giá trị CỰC LỚN để đảm bảo 1 trang duy nhất
-    // Chrome giới hạn khoảng 200 inches, nhưng ta dùng giá trị tính toán thực tế
-    // + thêm buffer 20% để chắc chắn không bị cắt
-    let paperHeightInches = (pageHeight * 1.2) / 96;
-    
-    // Đảm bảo chiều cao tối thiểu 11 inches (tránh lỗi nếu trang quá ngắn)
-    if (paperHeightInches < 11) {
-      paperHeightInches = 11;
+    // Nếu có selection, HTML đã được inject sẵn rồi, không cần làm gì thêm
+    // Chỉ cần inject CSS cho full page mode
+    if (!hasSelection) {
+      await chrome.scripting.executeScript({
+        target: { tabId: tabId },
+        world: 'MAIN',
+        func: () => {
+          const style = document.createElement('style');
+          style.id = '__pdf_print_style__';
+          style.textContent = `
+            @media print {
+              * {
+                page-break-before: avoid !important;
+                page-break-after: avoid !important;
+                page-break-inside: avoid !important;
+                break-before: avoid !important;
+                break-after: avoid !important;
+                break-inside: avoid !important;
+              }
+              body {
+                margin: 0 !important;
+                padding: 0 !important;
+              }
+            }
+          `;
+          document.head.appendChild(style);
+        }
+      });
+      
+      await delay(500);
     }
     
-    // Giới hạn tối đa 200 inches (giới hạn của Chrome)
-    if (paperHeightInches > 200) {
-      console.warn(`Chiều cao ${paperHeightInches}" vượt giới hạn, giảm về 200"`);
-      paperHeightInches = 200;
-    }
+    // Tính chiều cao thực tế của trang
+    const results = await chrome.scripting.executeScript({
+      target: { tabId: tabId },
+      world: 'MAIN',
+      func: () => {
+        const body = document.body;
+        const html = document.documentElement;
+        
+        // Nếu đang ở selection mode
+        if (window.__pdfSelectionMode__) {
+          const height = Math.max(body.scrollHeight, body.offsetHeight, 500);
+          const width = window.__pdfViewportWidth__ || window.innerWidth;
+          console.log('✓ Selection mode - Content height:', height, 'width:', width);
+          return { height: height, width: width };
+        }
+        
+        // Full page mode (mobile view - 375px)
+        const height = Math.max(
+          body.scrollHeight,
+          body.offsetHeight,
+          html.scrollHeight,
+          html.offsetHeight
+        );
+        console.log('✓ Full page mode - Page height:', height);
+        return { height: height, width: 375 };
+      }
+    });
     
-    const pdfConfig = {
-      landscape: false,
-      displayHeaderFooter: false,
-      printBackground: true,
-      scale: 1,
-      paperWidth: paperWidthInches,
-      paperHeight: paperHeightInches,
+    const { height: actualHeight, width: actualWidth } = results[0].result;
+    const mode = hasSelection ? 'selection' : 'full page';
+    console.log(`✓ Chiều cao ${mode}: ${actualHeight}px, chiều rộng: ${actualWidth}px`);
+    
+    // Tính kích thước giấy (đơn vị inches)
+    const paperWidth = actualWidth / 96;  // Convert px to inches (96 DPI)
+    const paperHeight = (actualHeight + 200) / 96;  // Thêm 200px buffer, convert to inches
+    
+    console.log(`Paper size: ${paperWidth}" x ${paperHeight}"`);
+    
+    // Gọi Page.printToPDF với custom paper size
+    const pdfResult = await sendDebuggerCommand(debuggeeId, 'Page.printToPDF', {
+      paperWidth: paperWidth,
+      paperHeight: paperHeight,
       marginTop: 0,
       marginBottom: 0,
       marginLeft: 0,
       marginRight: 0,
-      preferCSSPageSize: false, // QUAN TRỌNG: Dùng kích thước của mình
-      pageRanges: '' // In tất cả - đảm bảo không bị giới hạn
-    };
+      printBackground: true,
+      preferCSSPageSize: false,
+      displayHeaderFooter: false,
+      scale: 1
+    });
     
-    console.log(`Kích thước PDF: ${paperWidthInches.toFixed(2)}" x ${paperHeightInches.toFixed(2)}" (từ ${pageHeight}px)`);
+    console.log('✓ Chrome printToPDF hoàn thành');
     
-    const result = await sendDebuggerCommand(debuggeeId, 'Page.printToPDF', pdfConfig);
+    // Cleanup - restore body và xóa các elements tạm
+    await chrome.scripting.executeScript({
+      target: { tabId: tabId },
+      world: 'MAIN',
+      func: (isSelectionMode) => {
+        if (isSelectionMode) {
+          // RESTORE lại body HTML gốc cho selection mode
+          if (window.__pdfOriginalBodyHTML__) {
+            document.body.innerHTML = window.__pdfOriginalBodyHTML__;
+            delete window.__pdfOriginalBodyHTML__;
+          }
+          
+          // RESTORE lại body style gốc
+          if (window.__pdfOriginalBodyStyle__) {
+            document.body.style.cssText = window.__pdfOriginalBodyStyle__;
+            delete window.__pdfOriginalBodyStyle__;
+          }
+          
+          delete window.__pdfSelectionMode__;
+          
+          console.log('✓ Body restored to original state');
+        } else {
+          // Cleanup cho full page mode - chỉ xóa style tag
+          const style = document.getElementById('__pdf_print_style__');
+          if (style) {
+            style.remove();
+          }
+        }
+      },
+      args: [hasSelection]
+    });
     
-    if (!result.data) {
-      throw new Error('Không nhận được dữ liệu PDF');
-    }
-    
-    return result.data; // Trả về data dạng base64
+    return pdfResult.data;
   } catch (error) {
-    throw new Error('Không thể tạo PDF: ' + error.message);
+    console.error('Lỗi khi dùng Chrome printToPDF:', error);
+    throw new Error('Không thể tạo PDF với Chrome API: ' + error.message);
   }
 }
 
 /**
- * Lấy chiều cao thực tế của trang web
+ * Tạo PDF bằng html2pdf.js (1 trang dài liên tục, không bị chia trang)
  * @param {number} tabId - ID của tab
- * @returns {Promise<number>} Chiều cao tính bằng pixel
+ * @returns {Promise<string>} Base64 PDF data
  */
-async function getPageHeight(tabId) {
-  const heightScript = `
-    (function() {
-      // Lấy chiều cao thực tế của document
-      const body = document.body;
-      const html = document.documentElement;
-      
-      const height = Math.max(
-        body.scrollHeight,
-        body.offsetHeight,
-        html.clientHeight,
-        html.scrollHeight,
-        html.offsetHeight
-      );
-      
-      return height;
-    })();
-  `;
-  
+async function generatePDFWithHtml2Pdf(tabId) {
   try {
     const results = await chrome.scripting.executeScript({
       target: { tabId: tabId },
-      func: new Function('return ' + heightScript)
+      world: 'MAIN',
+      func: async () => {
+        // Bước 1: Load thư viện html2pdf.js từ CDN
+        if (!window.html2pdf) {
+          console.log('Đang tải html2pdf.js...');
+          
+          await new Promise((resolve, reject) => {
+            const script = document.createElement('script');
+            script.src = 'https://cdnjs.cloudflare.com/ajax/libs/html2pdf.js/0.10.1/html2pdf.bundle.min.js';
+            script.onload = resolve;
+            script.onerror = reject;
+            document.head.appendChild(script);
+          });
+          
+          console.log('✓ html2pdf.js đã được tải');
+        }
+        
+        // Bước 2: Scroll về top
+        window.scrollTo(0, 0);
+        await new Promise(resolve => setTimeout(resolve, 500));
+        
+        // Bước 3: Tính chiều cao thực tế
+        const body = document.body;
+        const html = document.documentElement;
+        
+        const actualHeight = Math.max(
+          body.scrollHeight,
+          body.offsetHeight,
+          html.scrollHeight,
+          html.offsetHeight
+        );
+        
+        console.log(`Chiều cao thực tế: ${actualHeight}px`);
+        
+        // Bước 4: Tạo wrapper container với chiều rộng cố định
+        const wrapper = document.createElement('div');
+        wrapper.style.width = '375px';
+        wrapper.style.minHeight = actualHeight + 'px';
+        wrapper.style.position = 'relative';
+        wrapper.style.backgroundColor = '#ffffff';
+        
+        // Clone toàn bộ body content vào wrapper
+        wrapper.innerHTML = document.body.innerHTML;
+        
+        // Tạm thời thêm wrapper vào DOM (cần thiết cho html2canvas)
+        wrapper.style.position = 'absolute';
+        wrapper.style.left = '-9999px';
+        wrapper.style.top = '0';
+        document.body.appendChild(wrapper);
+        
+        // Bước 5: Cấu hình html2pdf đơn giản
+        const opt = {
+          margin: 0,
+          filename: 'temp.pdf',
+          image: { type: 'jpeg', quality: 0.95 },
+          html2canvas: {
+            scale: 2,
+            useCORS: true,
+            logging: true,
+            allowTaint: true,
+            backgroundColor: '#ffffff',
+            width: 375,
+            height: actualHeight
+          },
+          jsPDF: {
+            unit: 'px',
+            format: [375, actualHeight + 100],
+            orientation: 'portrait'
+          },
+          pagebreak: { mode: 'avoid-all' }
+        };
+        
+        console.log('Đang tạo PDF từ wrapper...');
+        
+        // Bước 6: Tạo PDF từ wrapper
+        const pdf = await html2pdf().set(opt).from(wrapper).outputPdf('datauristring');
+        
+        // Xóa wrapper
+        document.body.removeChild(wrapper);
+        
+        // Bước 7: Trích xuất base64
+        const base64Data = pdf.split(',')[1];
+        
+        console.log('✓ PDF đã được tạo thành công');
+        
+        return base64Data;
+      }
     });
     
     if (results && results[0] && results[0].result) {
       return results[0].result;
     }
     
-    // Nếu không lấy được, dùng giá trị mặc định
-    return 3000; // Default 3000px
+    throw new Error('Không nhận được dữ liệu PDF từ html2pdf.js');
   } catch (error) {
-    console.warn('Không thể lấy chiều cao trang:', error);
-    return 3000; // Default 3000px
+    console.error('Lỗi khi dùng html2pdf.js:', error);
+    throw new Error('Không thể tạo PDF với html2pdf.js: ' + error.message);
   }
 }
 
@@ -571,18 +838,27 @@ async function getPageHeight(tabId) {
  * Tải file PDF về máy
  * @param {string} pdfData - Base64 PDF data
  * @param {string} pageTitle - Tiêu đề trang web
+ * @param {boolean} hasSelection - True nếu PDF từ selection
+ * @param {boolean} hasImageFilter - True nếu PDF từ filtered images
  */
-async function downloadPDF(pdfData, pageTitle) {
-  // Tạo tên file từ tiêu đề trang (loại bỏ ký tự đặc biệt)
+async function downloadPDF(pdfData, pageTitle, hasSelection = false, hasImageFilter = false) {
+  // Tạo tên file từ tiêu đề trang
   const sanitizedTitle = pageTitle
-    .replace(/[^a-zA-Z0-9\s\-_]/g, '') // Loại bỏ ký tự đặc biệt
-    .replace(/\s+/g, '-') // Thay khoảng trắng bằng dấu gạch ngang
+    .replace(/[^a-zA-Z0-9\s\-_]/g, '')
+    .replace(/\s+/g, '-')
     .toLowerCase()
-    .substring(0, 50); // Giới hạn độ dài tên file
+    .substring(0, 50);
   
-  const filename = `${sanitizedTitle || 'page'}-mobile.pdf`;
+  let suffix = '-mobile.pdf';
+  if (hasImageFilter) {
+    suffix = '-filtered-images.pdf';
+  } else if (hasSelection) {
+    suffix = '-selection.pdf';
+  }
   
-  // Tạo data URL từ base64 (Service Worker không hỗ trợ Blob/URL.createObjectURL)
+  const filename = `${sanitizedTitle || 'page'}${suffix}`;
+  
+  // Tạo data URL từ base64
   const dataUrl = `data:application/pdf;base64,${pdfData}`;
   
   // Tải file xuống
@@ -591,7 +867,7 @@ async function downloadPDF(pdfData, pageTitle) {
       {
         url: dataUrl,
         filename: filename,
-        saveAs: true // Cho phép người dùng chọn nơi lưu
+        saveAs: true
       },
       (downloadId) => {
         if (chrome.runtime.lastError) {
@@ -613,7 +889,7 @@ function delay(ms) {
   return new Promise(resolve => setTimeout(resolve, ms));
 }
 
-// Xử lý khi debugger bị detach bởi người dùng hoặc hệ thống
+// Xử lý khi debugger bị detach
 chrome.debugger.onDetach.addListener((source, reason) => {
   console.log('Debugger đã bị ngắt kết nối:', reason);
   if (reason === 'canceled_by_user') {

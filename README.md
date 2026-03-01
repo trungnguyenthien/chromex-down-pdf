@@ -5,8 +5,10 @@ Chrome Extension chuyên dụng để lưu trang web dưới dạng PDF với gi
 ## ✨ Tính năng
 
 - 📱 **Chuyển đổi Mobile View**: Tự động chuyển trang web sang giao diện smartphone (375×812px - iPhone X)
-- 📄 **Xuất PDF chất lượng cao**: In PDF với định dạng A4, có nền và hình ảnh đầy đủ
-- 🔄 **Lazy Loading**: Tự động cuộn trang để tải toàn bộ nội dung (ảnh, video)
+- 📄 **Xuất PDF 1 trang dài liên tục**: In toàn bộ nội dung trong 1 trang PDF không bị chia trang
+- 🖼️ **Filter Images theo Path**: Tìm và **tự động download** images có src chứa keyword cụ thể, sau đó tạo PDF (lưu filter để dùng lại)
+- ✨ **Hỗ trợ Text Selection**: Tự động phát hiện text đang được chọn và tạo PDF chỉ cho phần đó (giữ nguyên viewport hiện tại, không chuyển mobile view)
+- 🔄 **Lazy Loading**: Tự động cuộn trang để tải toàn bộ nội dung (ảnh, video) - chỉ áp dụng khi không có selection và không filter images
 - 🎯 **Tối ưu hóa**: Ẩn các phần tử gây phiền nhiễu (fixed header, chat widget, quảng cáo)
 - 💾 **Tải xuống dễ dàng**: Tự động đặt tên file theo tiêu đề trang web
 
@@ -53,6 +55,8 @@ Bạn cần tạo thư mục `icons` và thêm 3 file icon với kích thước:
 
 ## 📖 Hướng dẫn sử dụng
 
+### Lưu toàn bộ trang web
+
 1. **Mở trang web** bạn muốn lưu PDF
 2. **Click vào icon extension** trên thanh công cụ Chrome
 3. **Click nút "Lưu PDF Mobile"**
@@ -62,6 +66,40 @@ Bạn cần tạo thư mục `icons` và thêm 3 file icon với kích thước:
    - Tạo PDF
 5. **Chọn nơi lưu file** khi hộp thoại Save As xuất hiện
 6. **Hoàn tất!** File PDF đã được lưu với tên `[tên-trang]-mobile.pdf`
+
+### Lưu phần text đã chọn (Selection)
+
+1. **Bôi đen/chọn** đoạn text hoặc nội dung bạn muốn lưu
+2. **Click vào icon extension** (popup sẽ hiển thị "Lưu PDF (Selection)")
+3. **Click nút** để tạo PDF
+4. **PDF sẽ chỉ chứa** phần nội dung bạn đã chọn
+5. **Lưu ý**: Khi có selection, extension sẽ:
+   - ✅ Giữ nguyên viewport hiện tại (không chuyển mobile view)
+   - ✅ Bỏ qua auto-scroll (không cần thiết)
+   - ✅ Tạo PDF với kích thước tự động theo nội dung selection
+6. File sẽ được lưu với tên `[tên-trang]-selection.pdf`
+
+### Lưu PDF từ filtered images
+
+1. **Mở extension popup**
+2. **Nhập keyword** vào field "Image Path Filter"
+   - Ví dụ: `cdn.example.com`, `product`, `images/large`
+   - Keyword sẽ được tìm trong `src` của tất cả images
+3. **Click nút "Lưu PDF Mobile"**
+4. Extension sẽ:
+   - ✅ Tìm tất cả images có src chứa keyword
+   - ✅ **Tự động download từng image về** (dưới dạng data URL)
+   - ✅ Tạo PDF từ các images đã download
+   - ✅ Giữ nguyên viewport hiện tại (không chuyển mobile view)
+   - ✅ Bỏ qua auto-scroll
+5. **Lưu ý**: 
+   - Keyword sẽ được **lưu tự động** và sử dụng lại cho tất cả trang web khác
+   - Extension sẽ hiển thị progress khi đang download images
+   - Nếu image bị CORS block, sẽ skip qua image đó
+6. File sẽ được lưu với tên `[tên-trang]-filtered-images.pdf`
+7. Mỗi image sẽ có caption hiển thị URL gốc
+
+**Tip**: Để xóa filter, chỉ cần xóa trống field "Image Path Filter"
 
 ## ⚙️ Cấu hình
 
@@ -108,13 +146,14 @@ Extension này yêu cầu các quyền sau:
 - **scripting**: Inject script để cuộn trang và ẩn phần tử
 - **debugger**: Can thiệp sâu để mô phỏng thiết bị mobile
 - **downloads**: Tải file PDF về máy
+- **storage**: Lưu Image Path Filter để tái sử dụng
 
 ⚠️ **Lưu ý**: Khi extension sử dụng Debugger API, Chrome sẽ hiển thị banner cảnh báo ở đầu trang. Đây là tính năng bảo mật mặc định và hoàn toàn bình thường.
 
 **Extension KHÔNG**:
 - Thu thập dữ liệu cá nhân
 - Gửi thông tin ra bên ngoài
-- Lưu trữ lịch sử duyệt web
+- Lưu trữ lịch sử duyệt web (chỉ lưu Image Filter preference)
 - Chứa mã độc hay quảng cáo
 
 ## 🐛 Xử lý lỗi
@@ -144,6 +183,22 @@ Extension này yêu cầu các quyền sau:
 **Giải pháp**:
 - Tăng thời gian delay trong hàm `autoScroll()` (file [background.js](background.js#L266))
 - Cuộn thủ công trước khi nhấn nút lưu PDF
+
+### Lỗi: "Không download được image nào" khi dùng Image Filter
+
+**Nguyên nhân**: Images bị chặn bởi CORS (Cross-Origin Resource Sharing).
+
+**Giải pháp**:
+- Một số images từ CDN/domain khác có thể bị CORS block
+- Extension sẽ tự động skip những images bị block và tiếp tục với các images khác
+- Nếu tất cả images đều bị block:
+  - Kiểm tra xem images có thực sự tồn tại không (inspect element)
+  - Thử với keyword khác để filter images từ cùng domain
+  - Mở DevTools Console để xem error details
+- **Workaround**: Disable web security trong Chrome (chỉ dùng cho testing):
+  - Đóng tất cả Chrome windows
+  - Mở Terminal/CMD và chạy Chrome với flag: `--disable-web-security --user-data-dir=/tmp/chrome`
+  - **Cảnh báo**: Chỉ dùng cho testing, không dùng để browse web bình thường
 
 ## 📝 Cấu trúc thư mục
 

@@ -19,6 +19,17 @@
     <div class="content">
       <p class="description">Lưu trang web hiện tại dưới dạng PDF với giao diện mobile</p>
       
+      <div class="input-group">
+        <label for="imageFilter">Image Path Filter (optional):</label>
+        <input 
+          type="text" 
+          id="imageFilter" 
+          placeholder="Nhập keyword để filter images (vd: cdn.com, product)" 
+          class="filter-input"
+        />
+        <p class="hint">💡 Nếu điền, sẽ tạo PDF từ các images có src chứa keyword này</p>
+      </div>
+      
       <button id="savePdfBtn" class="save-btn">
         <svg class="btn-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
           <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/>
@@ -32,8 +43,9 @@
       <div id="status" class="status hidden"></div>
       
       <div class="info">
-        <p>📱 Kích thước: 375×812px (iPhone X)</p>
-        <p>📄 Định dạng: A4</p>
+        <p>📱 Mobile: 375×812px (iPhone X)</p>
+        <p>📄 Format: 1 trang dài liên tục</p>
+        <p>✨ Selection/Filter: Bỏ qua mobile view</p>
       </div>
     </div>
     
