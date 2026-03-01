@@ -384,47 +384,72 @@ async function hideAnnoyingElements(debuggeeId, tabId) {
 async function injectNoPrintBreakCSS(tabId) {
   const cssScript = `
     (function() {
-      // Tạo style tag với CSS ngăn page break
+      // Tạo style tag với CSS ngăn page break - FORCE 1 TRANG DUY NHẤT
       const style = document.createElement('style');
       style.id = 'no-print-break-css';
       style.textContent = \`
         @media print {
-          /* Ngăn phân trang cho tất cả các phần tử */
-          * {
+          /* FORCE không phân trang cho MỌI phần tử */
+          *,
+          *::before,
+          *::after {
             page-break-before: avoid !important;
             page-break-after: avoid !important;
             page-break-inside: avoid !important;
-            break-before: avoid !important;
-            break-after: avoid !important;
+            break-before: avoid-page !important;
+            break-after: avoid-page !important;
+            break-inside: avoid !important;
+            orphans: 10000 !important;
+            widows: 10000 !important;
+          }
+          
+          /* HTML và Body phải được set đúng */
+          html {
+            height: auto !important;
+            overflow: visible !important;
+            page-break-before: avoid !important;
+            page-break-after: avoid !important;
+            page-break-inside: avoid !important;
+          }
+          
+          body {
+            height: auto !important;
+            overflow: visible !important;
+            page-break-before: avoid !important;
+            page-break-after: avoid !important;
+            page-break-inside: avoid !important;
+            display: block !important;
+            position: relative !important;
+          }
+          
+          /* Ngăn page break cho các container chính */
+          main, article, section, div, header, footer, nav, aside {
+            page-break-inside: avoid !important;
             break-inside: avoid !important;
           }
           
-          /* Đảm bảo body và html không bị phân trang */
-          html, body {
-            page-break-before: avoid !important;
-            page-break-after: avoid !important;
-            page-break-inside: avoid !important;
-            height: auto !important;
-            overflow: visible !important;
-          }
-          
-          /* Loại bỏ orphans và widows */
-          p, h1, h2, h3, h4, h5, h6, div, section, article {
-            orphans: 1000 !important;
-            widows: 1000 !important;
-          }
-          
-          /* Đảm bảo tất cả nội dung hiển thị */
+          /* Loại bỏ mọi @page rules của trang */
           @page {
             size: auto;
-            margin: 0;
+            margin: 0mm;
+            padding: 0mm;
+          }
+          
+          /* QUAN TRỌNG: Force tất cả content vào 1 block */
+          body > * {
+            page-break-before: avoid !important;
+            page-break-after: avoid !important;
           }
         }
       \`;
       
-      // Thêm vào head
-      document.head.appendChild(style);
-      console.log('CSS ngăn phân trang đã được inject');
+      // Thêm vào head với priority cao nhất
+      if (document.head) {
+        document.head.insertBefore(style, document.head.firstChild);
+      } else {
+        document.documentElement.appendChild(style);
+      }
+      console.log('✓ CSS Force 1 trang đã được inject với priority cao nhất');
     })();
   `;
 
@@ -439,6 +464,7 @@ async function injectNoPrintBreakCSS(tabId) {
   }
 }
 
+
 /**
  * Tạo file PDF từ trang hiện tại (1 trang dài liên tục)
  * @param {Object} debuggeeId - Target debuggee
@@ -451,11 +477,24 @@ async function generatePDF(debuggeeId, tabId) {
     const pageHeight = await getPageHeight(tabId);
     console.log(`Chiều cao trang: ${pageHeight}px`);
     
-    // Tính toán kích thước PDF (1 trang dài)
     // Chiều rộng: 375px mobile = ~3.9 inches (96 DPI)
-    // Chiều cao: theo nội dung + 10% buffer để đảm bảo không bị cắt
     const paperWidthInches = MOBILE_CONFIG.width / 96;
-    const paperHeightInches = (pageHeight * 1.1) / 96; // Thêm 10% buffer
+    
+    // Chiều cao: Dùng giá trị CỰC LỚN để đảm bảo 1 trang duy nhất
+    // Chrome giới hạn khoảng 200 inches, nhưng ta dùng giá trị tính toán thực tế
+    // + thêm buffer 20% để chắc chắn không bị cắt
+    let paperHeightInches = (pageHeight * 1.2) / 96;
+    
+    // Đảm bảo chiều cao tối thiểu 11 inches (tránh lỗi nếu trang quá ngắn)
+    if (paperHeightInches < 11) {
+      paperHeightInches = 11;
+    }
+    
+    // Giới hạn tối đa 200 inches (giới hạn của Chrome)
+    if (paperHeightInches > 200) {
+      console.warn(`Chiều cao ${paperHeightInches}" vượt giới hạn, giảm về 200"`);
+      paperHeightInches = 200;
+    }
     
     const pdfConfig = {
       landscape: false,
@@ -468,10 +507,11 @@ async function generatePDF(debuggeeId, tabId) {
       marginBottom: 0,
       marginLeft: 0,
       marginRight: 0,
-      preferCSSPageSize: false // Dùng kích thước của mình, không theo CSS @page
+      preferCSSPageSize: false, // QUAN TRỌNG: Dùng kích thước của mình
+      pageRanges: '' // In tất cả - đảm bảo không bị giới hạn
     };
     
-    console.log(`Kích thước PDF: ${paperWidthInches.toFixed(2)}" x ${paperHeightInches.toFixed(2)}" (${pageHeight}px + 10% buffer)`);
+    console.log(`Kích thước PDF: ${paperWidthInches.toFixed(2)}" x ${paperHeightInches.toFixed(2)}" (từ ${pageHeight}px)`);
     
     const result = await sendDebuggerCommand(debuggeeId, 'Page.printToPDF', pdfConfig);
     
