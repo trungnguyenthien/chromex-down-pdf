@@ -6,7 +6,7 @@ Chrome Extension chuyên dụng để lưu trang web dưới dạng PDF với gi
 
 - 📱 **Chuyển đổi Mobile View**: Tự động chuyển trang web sang giao diện smartphone (375×812px - iPhone X)
 - 📄 **Xuất PDF 1 trang dài liên tục**: In toàn bộ nội dung trong 1 trang PDF không bị chia trang
-- 🖼️ **Filter Images theo Path**: Tìm và **tự động download** images có src chứa keyword cụ thể, sau đó tạo PDF (lưu filter để dùng lại)
+- 🖼️ **Filter Images theo Path**: Tìm và **tự động download** images có src chứa keyword cụ thể, resize về max 700px width, compress JPEG 85% quality, sau đó tạo PDF (lưu filter để dùng lại)
 - ✨ **Hỗ trợ Text Selection**: Tự động phát hiện text đang được chọn và tạo PDF chỉ cho phần đó (giữ nguyên viewport hiện tại, không chuyển mobile view)
 - 🔄 **Lazy Loading**: Tự động cuộn trang để tải toàn bộ nội dung (ảnh, video) - chỉ áp dụng khi không có selection và không filter images
 - 🎯 **Tối ưu hóa**: Ẩn các phần tử gây phiền nhiễu (fixed header, chat widget, quảng cáo)
@@ -89,15 +89,18 @@ Bạn cần tạo thư mục `icons` và thêm 3 file icon với kích thước:
 4. Extension sẽ:
    - ✅ Tìm tất cả images có src chứa keyword
    - ✅ **Tự động download từng image về** (dưới dạng data URL)
-   - ✅ Tạo PDF từ các images đã download
+   - ✅ **Resize images**: Width tối đa 700px (giữ đúng tỉ lệ)
+   - ✅ **Compress images**: Sử dụng JPEG với quality 0.85 để giảm kích thước
+   - ✅ Tạo PDF từ các images đã optimize
    - ✅ Giữ nguyên viewport hiện tại (không chuyển mobile view)
    - ✅ Bỏ qua auto-scroll
 5. **Lưu ý**: 
    - Keyword sẽ được **lưu tự động** và sử dụng lại cho tất cả trang web khác
    - Extension sẽ hiển thị progress khi đang download images
    - Nếu image bị CORS block, sẽ skip qua image đó
+   - PNG với transparency sẽ được giữ nguyên format, các ảnh khác convert sang JPEG
 6. File sẽ được lưu với tên `[tên-trang]-filtered-images.pdf`
-7. Mỗi image sẽ có caption hiển thị URL gốc
+7. Mỗi image sẽ có caption hiển thị kích thước và URL gốc (vd: `500x300 - https://...`)
 
 **Tip**: Để xóa filter, chỉ cần xóa trống field "Image Path Filter"
 
@@ -116,6 +119,23 @@ const MOBILE_CONFIG = {
   userAgent: '...'   // User-Agent string
 };
 ```
+
+### Thay đổi Image Filter settings
+
+Mở file [background.js](background.js) và tìm function `prepareFilteredImagesContent`, chỉnh sửa các constants:
+
+```javascript
+const MAX_WIDTH = 700;  // Width tối đa cho images (px)
+const IMAGE_QUALITY = 0.85;  // JPEG quality (0-1)
+// 0.85 = high quality với compression tốt
+// 0.6-0.7 = medium quality, file size nhỏ hơn
+// 0.9-1.0 = very high quality, file size lớn hơn
+```
+
+**Lưu ý**: 
+- Giảm `MAX_WIDTH` → file PDF nhỏ hơn nhưng ảnh blur hơn
+- Giảm `IMAGE_QUALITY` → file PDF nhỏ hơn nhưng ảnh có artifacts
+- Tăng cả 2 → file PDF lớn hơn nhưng ảnh sắc nét hơn
 
 **Các kích thước phổ biến:**
 - iPhone X/11/12: 375×812px

@@ -343,6 +343,8 @@ async function prepareFilteredImagesContent(tabId, filterKeyword) {
         
         // Download từng image về dưới dạng data URL
         const downloadedImages = [];
+        const MAX_WIDTH = 700;  // Width tối đa
+        const IMAGE_QUALITY = 1.0;  // JPEG quality (0-1), 0.85 = high quality với compression tốt
         
         for (let i = 0; i < filteredImageSrcs.length; i++) {
           const src = filteredImageSrcs[i];
@@ -359,19 +361,73 @@ async function prepareFilteredImagesContent(tabId, filterKeyword) {
             // Convert to blob
             const blob = await response.blob();
             
-            // Convert blob to data URL
-            const dataUrl = await new Promise((resolve) => {
-              const reader = new FileReader();
-              reader.onloadend = () => resolve(reader.result);
-              reader.readAsDataURL(blob);
+            // Load image vào Image element để get dimensions
+            const img = new Image();
+            const imageLoadPromise = new Promise((resolve, reject) => {
+              img.onload = resolve;
+              img.onerror = reject;
             });
+            
+            img.src = URL.createObjectURL(blob);
+            await imageLoadPromise;
+            
+            // Tính kích thước mới (giữ tỉ lệ)
+            let width = img.width;
+            let height = img.height;
+            
+            if (width > MAX_WIDTH) {
+              const ratio = MAX_WIDTH / width;
+              width = MAX_WIDTH;
+              height = Math.round(height * ratio);
+            }
+            
+            console.log(`Original: ${img.width}x${img.height}, Resized: ${width}x${height}`);
+            
+            // Tạo canvas để resize và compress
+            const canvas = document.createElement('canvas');
+            canvas.width = width;
+            canvas.height = height;
+            const ctx = canvas.getContext('2d');
+            
+            // Vẽ image lên canvas với kích thước mới
+            ctx.drawImage(img, 0, 0, width, height);
+            
+            // Convert canvas sang data URL với compression
+            // Sử dụng JPEG nếu không phải PNG transparent
+            let dataUrl;
+            if (blob.type === 'image/png') {
+              // Kiểm tra xem PNG có transparency không
+              const imageData = ctx.getImageData(0, 0, width, height);
+              let hasAlpha = false;
+              for (let i = 3; i < imageData.data.length; i += 4) {
+                if (imageData.data[i] < 255) {
+                  hasAlpha = true;
+                  break;
+                }
+              }
+              
+              if (hasAlpha) {
+                // Giữ PNG nếu có transparency
+                dataUrl = canvas.toDataURL('image/png');
+              } else {
+                // Convert sang JPEG nếu không có transparency
+                dataUrl = canvas.toDataURL('image/jpeg', IMAGE_QUALITY);
+              }
+            } else {
+              // Convert tất cả sang JPEG với compression
+              dataUrl = canvas.toDataURL('image/jpeg', IMAGE_QUALITY);
+            }
+            
+            // Cleanup
+            URL.revokeObjectURL(img.src);
             
             downloadedImages.push({
               dataUrl: dataUrl,
-              originalSrc: src
+              originalSrc: src,
+              dimensions: `${width}x${height}`
             });
             
-            console.log(`✓ Đã tải image ${i + 1}/${filteredImageSrcs.length}`);
+            console.log(`✓ Đã tải và compress image ${i + 1}/${filteredImageSrcs.length}`);
           } catch (error) {
             console.warn(`Error downloading image ${src}:`, error);
           }
@@ -412,9 +468,9 @@ async function prepareFilteredImagesContent(tabId, filterKeyword) {
           `;
           img.alt = `Image ${index + 1}`;
           
-          // Thêm caption với original URL
+          // Thêm caption với original URL và dimensions
           const caption = document.createElement('p');
-          caption.textContent = imgData.originalSrc;
+          caption.textContent = `${imgData.dimensions} - ${imgData.originalSrc}`;
           caption.style.cssText = `
             font-size: 10px;
             color: #666;
